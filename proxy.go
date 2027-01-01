@@ -1,6 +1,7 @@
 package vncproxy
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"sync"
@@ -17,6 +18,10 @@ type Config struct {
 	Logger      Logger
 	DialTimeout time.Duration
 	TokenHandler
+
+	// Upgrader optionally upgrades HTTP connections for HTTPHandler.
+	// When nil, HTTPHandler uses golang.org/x/net/websocket.
+	Upgrader WebSocketUpgrader
 }
 
 // Proxy represents vnc proxy
@@ -27,6 +32,7 @@ type Proxy struct {
 	peers        map[*peer]struct{}
 	l            sync.RWMutex
 	tokenHandler TokenHandler
+	upgrader     WebSocketUpgrader
 }
 
 // New returns a vnc proxy
@@ -45,16 +51,37 @@ func New(conf *Config) *Proxy {
 		peers:        make(map[*peer]struct{}),
 		l:            sync.RWMutex{},
 		tokenHandler: conf.TokenHandler,
+		upgrader:     conf.Upgrader,
 	}
 }
 
 // ServeWS provides websocket handler
 func (p *Proxy) ServeWS(ws *websocket.Conn) {
+	p.ServeWSAdapter(NewNetWebSocketAdapter(ws))
+}
+
+// ServeWSAdapter proxies an upgraded WebSocket connection using any
+// WebSocketAdapter implementation. The caller retains ownership of ws and
+// should close it when ServeWSAdapter returns if the surrounding server does
+// not already do so.
+func (p *Proxy) ServeWSAdapter(ws WebSocketAdapter) {
 	p.logger.Debugf("ServeWS")
-	ws.PayloadType = websocket.BinaryFrame
+
+	if ws == nil {
+		p.logger.Infof("websocket connection is nil")
+		return
+	}
 
 	r := ws.Request()
+	if r == nil {
+		r = &http.Request{}
+	}
 	p.logger.Debugf("request url: %v", r.URL)
+
+	stop := context.AfterFunc(r.Context(), func() {
+		_ = ws.Close()
+	})
+	defer stop()
 
 	// get vnc backend server addr
 	addr, err := p.tokenHandler(r)
@@ -63,7 +90,7 @@ func (p *Proxy) ServeWS(ws *websocket.Conn) {
 		return
 	}
 
-	peer, err := NewPeer(ws, addr, p.dialTimeout)
+	peer, err := newPeer(ws, addr, p.dialTimeout)
 	if err != nil {
 		p.logger.Infof("new vnc peer failed: %v", err)
 		return
@@ -92,6 +119,28 @@ func (p *Proxy) ServeWS(ws *websocket.Conn) {
 		p.logger.Info(err)
 		return
 	}
+}
+
+// HTTPHandler returns an HTTP handler that upgrades requests and proxies them.
+// If Config.Upgrader is set, that upgrader is used. Otherwise the handler uses
+// golang.org/x/net/websocket, matching ServeWS.
+func (p *Proxy) HTTPHandler() http.Handler {
+	if p.upgrader != nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ws, err := p.upgrader.Upgrade(w, r)
+			if err != nil {
+				p.logger.Infof("websocket upgrade failed: %v", err)
+				return
+			}
+			if ws == nil {
+				p.logger.Infof("websocket upgrade returned nil connection")
+				return
+			}
+			defer ws.Close()
+			p.ServeWSAdapter(ws)
+		})
+	}
+	return websocket.Handler(p.ServeWS)
 }
 
 func (p *Proxy) addPeer(peer *peer) {

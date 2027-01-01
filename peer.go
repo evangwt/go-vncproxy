@@ -22,11 +22,19 @@ var (
 // peer represents a vnc proxy peer
 // with a websocket connection and a vnc backend connection
 type peer struct {
-	source *websocket.Conn
+	source WebSocketAdapter
 	target net.Conn
 }
 
+// NewPeer connects a golang.org/x/net/websocket connection to a VNC backend.
 func NewPeer(ws *websocket.Conn, addr string, dialTimeout time.Duration) (*peer, error) {
+	if ws == nil {
+		return nil, errors.New("websocket connection is nil")
+	}
+	return newPeer(NewNetWebSocketAdapter(ws), addr, dialTimeout)
+}
+
+func newPeer(ws WebSocketAdapter, addr string, dialTimeout time.Duration) (*peer, error) {
 	if ws == nil {
 		return nil, errors.New("websocket connection is nil")
 	}
@@ -62,7 +70,7 @@ func NewPeer(ws *websocket.Conn, addr string, dialTimeout time.Duration) (*peer,
 // ReadSource copy source stream to target connection
 func (p *peer) ReadSource() error {
 	if _, err := bcopy.Copy(p.target, p.source); err != nil {
-		return errors.Wrapf(err, "copy source(%v) => target(%v) failed", p.source.RemoteAddr(), p.target.RemoteAddr())
+		return errors.Wrapf(err, "copy source(%v) => target(%v) failed", adapterRemoteAddr(p.source), p.target.RemoteAddr())
 	}
 	return nil
 }
@@ -70,7 +78,7 @@ func (p *peer) ReadSource() error {
 // ReadTarget copys target stream to source connection
 func (p *peer) ReadTarget() error {
 	if _, err := bcopy.Copy(p.source, p.target); err != nil {
-		return errors.Wrapf(err, "copy target(%v) => source(%v) failed", p.target.RemoteAddr(), p.source.RemoteAddr())
+		return errors.Wrapf(err, "copy target(%v) => source(%v) failed", p.target.RemoteAddr(), adapterRemoteAddr(p.source))
 	}
 	return nil
 }
