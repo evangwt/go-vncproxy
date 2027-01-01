@@ -33,8 +33,10 @@ func NewAdapter(conn *websocket.Conn, req *http.Request) *Adapter {
 	if req != nil {
 		ctx = req.Context()
 	}
-	// VNC framebuffer updates are often larger than coder/websocket's 32KiB default.
-	conn.SetReadLimit(-1)
+	if conn != nil {
+		// VNC framebuffer updates are often larger than coder/websocket's 32KiB default.
+		conn.SetReadLimit(-1)
+	}
 	return &Adapter{conn: conn, req: req, ctx: ctx}
 }
 

@@ -38,6 +38,9 @@ type Proxy struct {
 // New returns a vnc proxy
 // If token handler is nil, vnc backend address will always be :5901
 func New(conf *Config) *Proxy {
+	if conf == nil {
+		conf = &Config{}
+	}
 	if conf.TokenHandler == nil {
 		conf.TokenHandler = func(r *http.Request) (addr string, err error) {
 			return ":5901", nil
@@ -102,22 +105,21 @@ func (p *Proxy) ServeWSAdapter(ws WebSocketAdapter) {
 		p.deletePeer(peer)
 	}()
 
+	// Wait for either direction to finish so a VNC backend disconnect tears
+	// the session down instead of leaving the WebSocket blocked in Read.
+	copyErr := make(chan error, 2)
 	go func() {
-		if err := peer.ReadTarget(); err != nil {
-			if strings.Contains(err.Error(), "use of closed network connection") {
-				return
-			}
-			p.logger.Info(err)
-			return
-		}
+		copyErr <- peer.ReadTarget()
+	}()
+	go func() {
+		copyErr <- peer.ReadSource()
 	}()
 
-	if err = peer.ReadSource(); err != nil {
+	if err = <-copyErr; err != nil {
 		if strings.Contains(err.Error(), "use of closed network connection") {
 			return
 		}
 		p.logger.Info(err)
-		return
 	}
 }
 
@@ -159,5 +161,9 @@ func (p *Proxy) deletePeer(peer *peer) {
 func (p *Proxy) Peers() map[*peer]struct{} {
 	p.l.RLock()
 	defer p.l.RUnlock()
-	return p.peers
+	peers := make(map[*peer]struct{}, len(p.peers))
+	for peer := range p.peers {
+		peers[peer] = struct{}{}
+	}
+	return peers
 }

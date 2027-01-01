@@ -3,6 +3,7 @@ package vncproxy
 import (
 	"net"
 	"net/http"
+	"sync"
 
 	"golang.org/x/net/websocket"
 )
@@ -12,6 +13,9 @@ import (
 // byte stream, including leftover frame data across Read calls.
 type NetWebSocketAdapter struct {
 	conn *websocket.Conn
+
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // NewNetWebSocketAdapter wraps conn and switches it to binary frames.
@@ -34,7 +38,13 @@ func (a *NetWebSocketAdapter) Write(p []byte) (int, error) {
 
 // Close implements WebSocketAdapter.
 func (a *NetWebSocketAdapter) Close() error {
-	return a.conn.Close()
+	if a.conn == nil {
+		return nil
+	}
+	a.closeOnce.Do(func() {
+		a.closeErr = a.conn.Close()
+	})
+	return a.closeErr
 }
 
 // RemoteAddr implements WebSocketAdapter.
