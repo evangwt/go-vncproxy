@@ -8,12 +8,9 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-// NetWebSocketAdapter adapts a golang.org/x/net/websocket.Conn to
-// WebSocketAdapter. The underlying connection already exposes frames as a
-// byte stream, including leftover frame data across Read calls.
+// NetWebSocketAdapter adapts golang.org/x/net/websocket.Conn to WebSocketAdapter.
 type NetWebSocketAdapter struct {
-	conn *websocket.Conn
-
+	conn      *websocket.Conn
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -26,28 +23,17 @@ func NewNetWebSocketAdapter(conn *websocket.Conn) *NetWebSocketAdapter {
 	return &NetWebSocketAdapter{conn: conn}
 }
 
-// Read implements WebSocketAdapter.
-func (a *NetWebSocketAdapter) Read(p []byte) (int, error) {
-	return a.conn.Read(p)
-}
+func (a *NetWebSocketAdapter) Read(p []byte) (int, error)  { return a.conn.Read(p) }
+func (a *NetWebSocketAdapter) Write(p []byte) (int, error) { return a.conn.Write(p) }
 
-// Write implements WebSocketAdapter.
-func (a *NetWebSocketAdapter) Write(p []byte) (int, error) {
-	return a.conn.Write(p)
-}
-
-// Close implements WebSocketAdapter.
 func (a *NetWebSocketAdapter) Close() error {
 	if a.conn == nil {
 		return nil
 	}
-	a.closeOnce.Do(func() {
-		a.closeErr = a.conn.Close()
-	})
+	a.closeOnce.Do(func() { a.closeErr = a.conn.Close() })
 	return a.closeErr
 }
 
-// RemoteAddr implements WebSocketAdapter.
 func (a *NetWebSocketAdapter) RemoteAddr() net.Addr {
 	if a.conn == nil {
 		return nil
@@ -55,7 +41,6 @@ func (a *NetWebSocketAdapter) RemoteAddr() net.Addr {
 	return a.conn.RemoteAddr()
 }
 
-// Request implements WebSocketAdapter.
 func (a *NetWebSocketAdapter) Request() *http.Request {
 	if a.conn == nil {
 		return nil

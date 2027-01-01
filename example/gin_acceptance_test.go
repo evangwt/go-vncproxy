@@ -14,91 +14,75 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-func TestGinLegacyServeWSRoute(t *testing.T) {
-	backend := startEchoBackend(t)
-	proxy := vncproxy.New(&vncproxy.Config{
-		TokenHandler: func(r *http.Request) (string, error) {
-			return backend, nil
-		},
-	})
-
+func TestGinRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	r.GET("/ws", func(ctx *gin.Context) {
-		h := websocket.Handler(proxy.ServeWS)
-		h.ServeHTTP(ctx.Writer, ctx.Request)
-	})
-
-	server := httptest.NewServer(r)
-	t.Cleanup(server.Close)
-	assertWSEcho(t, server.URL+"/ws", patternedPayload(64*1024))
-}
-
-func TestGinHTTPHandlerRoute(t *testing.T) {
 	backend := startEchoBackend(t)
 	proxy := vncproxy.New(&vncproxy.Config{
 		TokenHandler: func(r *http.Request) (string, error) {
-			return backend, nil
-		},
-	})
-
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	r.GET("/ws", gin.WrapH(proxy.HTTPHandler()))
-
-	server := httptest.NewServer(r)
-	t.Cleanup(server.Close)
-	assertWSEcho(t, server.URL+"/ws", patternedPayload(96*1024))
-}
-
-func TestGinServeWSAdapterRoute(t *testing.T) {
-	backend := startEchoBackend(t)
-	proxy := vncproxy.New(&vncproxy.Config{
-		TokenHandler: func(r *http.Request) (string, error) {
-			if r.URL.Query().Get("token") != "ok" {
+			if token := r.URL.Query().Get("token"); token != "" && token != "ok" {
 				return "", io.ErrUnexpectedEOF
 			}
 			return backend, nil
 		},
 	})
 
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	r.GET("/ws", func(ctx *gin.Context) {
-		websocket.Handler(func(ws *websocket.Conn) {
-			proxy.ServeWSAdapter(vncproxy.NewNetWebSocketAdapter(ws))
-		}).ServeHTTP(ctx.Writer, ctx.Request)
-	})
+	tests := []struct {
+		name    string
+		path    string
+		payload []byte
+		route   func(*gin.Engine)
+	}{
+		{"ServeWS", "/ws", patternedPayload(64 * 1024), func(r *gin.Engine) {
+			r.GET("/ws", func(c *gin.Context) {
+				websocket.Handler(proxy.ServeWS).ServeHTTP(c.Writer, c.Request)
+			})
+		}},
+		{"HTTPHandler", "/ws", patternedPayload(96 * 1024), func(r *gin.Engine) {
+			r.GET("/ws", gin.WrapH(proxy.HTTPHandler()))
+		}},
+		{"ServeWSAdapter", "/ws?token=ok", []byte("gin-adapter"), func(r *gin.Engine) {
+			r.GET("/ws", func(c *gin.Context) {
+				websocket.Handler(func(ws *websocket.Conn) {
+					proxy.ServeWSAdapter(vncproxy.NewNetWebSocketAdapter(ws))
+				}).ServeHTTP(c.Writer, c.Request)
+			})
+		}},
+	}
 
-	server := httptest.NewServer(r)
-	t.Cleanup(server.Close)
-	assertWSEcho(t, server.URL+"/ws?token=ok", []byte("gin-adapter"))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := gin.New()
+			tt.route(r)
+			server := httptest.NewServer(r)
+			t.Cleanup(server.Close)
+			assertWSEcho(t, server.URL+tt.path, tt.payload)
+		})
+	}
 }
 
 func assertWSEcho(t *testing.T, httpURL string, payload []byte) {
 	t.Helper()
-	wsURL := "ws" + strings.TrimPrefix(httpURL, "http")
 	origin := httpURL
 	if i := strings.Index(httpURL, "?"); i >= 0 {
 		origin = httpURL[:i]
 	}
-	cfg, err := websocket.NewConfig(wsURL, origin)
+	cfg, err := websocket.NewConfig("ws"+strings.TrimPrefix(httpURL, "http"), origin)
 	if err != nil {
-		t.Fatalf("config: %v", err)
+		t.Fatal(err)
 	}
 	ws, err := websocket.DialConfig(cfg)
 	if err != nil {
-		t.Fatalf("dial: %v", err)
+		t.Fatal(err)
 	}
 	defer ws.Close()
 	ws.PayloadType = websocket.BinaryFrame
 
 	if _, err := ws.Write(payload); err != nil {
-		t.Fatalf("write: %v", err)
+		t.Fatal(err)
 	}
 	got := make([]byte, len(payload))
 	if _, err := io.ReadFull(ws, got); err != nil {
-		t.Fatalf("read: %v", err)
+		t.Fatal(err)
 	}
 	if !bytes.Equal(got, payload) {
 		t.Fatal("payload mismatch")
@@ -117,7 +101,7 @@ func startEchoBackend(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("listen backend: %v", err)
+		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
 	go func() {
