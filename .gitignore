@@ -10,3 +10,10 @@
 
 # Output of the go coverage tool, specifically when used with LiteIDE
 *.out
+
+# Example binaries
+example/example
+example/nethttp/nethttp
+example/gin/gin
+example/echo/echo
+example/chi/chi

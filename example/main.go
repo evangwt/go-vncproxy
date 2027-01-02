@@ -17,6 +17,7 @@ func main() {
 		h := websocket.Handler(vncProxy.ServeWS)
 		h.ServeHTTP(ctx.Writer, ctx.Request)
 	})
+	r.GET("/ws-handler", gin.WrapH(vncProxy.HTTPHandler()))
 
 	if err := r.Run(); err != nil {
 		panic(err)

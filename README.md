@@ -8,6 +8,7 @@ A tiny vnc websocket proxy written by golang supports [noVNC](https://github.com
 
  * Token handler: like [websockify](https://github.com/novnc/websockify), you can customlize the token handler to access multiple vnc backends by a single proxy instance.
  * Authentication: it depends on your vnc servers, since the proxy just copy the stream of both clients and servers.
+ * WebSocket adapters: use the default `golang.org/x/net/websocket` path, or plug in another library such as `github.com/gorilla/websocket` or `github.com/coder/websocket`.
 
 # Usage
 ```go
@@ -47,4 +48,56 @@ func NewVNCProxy() *vncproxy.Proxy {
 		},
 	})
 }
+```
+
+The same proxy can be mounted as a standard handler:
+
+```go
+http.Handle("/ws", vncProxy.HTTPHandler())
+r.GET("/ws", gin.WrapH(vncProxy.HTTPHandler()))
+```
+
+Runnable HTTP server examples:
+
+- [`example/nethttp`](example/nethttp): standard library `net/http`
+- [`example/gin`](example/gin): Gin
+- [`example/echo`](example/echo): Echo
+- [`example/chi`](example/chi): Chi
+
+Fiber is omitted because it is built on fasthttp rather than `net/http`, so `HTTPHandler` cannot be mounted directly.
+
+# Custom WebSocket libraries
+
+`go-vncproxy` does not depend on Gorilla, coder/websocket, or Gin. Implement `WebSocketAdapter` for the connection you already have, then either call `ServeWSAdapter` or set `Config.Upgrader` and serve `HTTPHandler`.
+
+```go
+type WebSocketAdapter interface {
+	io.ReadWriteCloser
+	RemoteAddr() net.Addr
+	Request() *http.Request
+}
+```
+
+- `Read` accepts binary and text frames and returns leftover payload on later calls. `MessageReader` helps message-oriented APIs do this.
+- `Write` sends binary frames.
+- One goroutine may read while another writes. `Close` unblocks both and may be called more than once.
+- `Request` should be the original HTTP request so `TokenHandler` can read the token and context.
+
+Working adapters:
+
+- [`example/gorilla`](example/gorilla)
+- [`example/coder`](example/coder)
+
+A Gin handler can also upgrade with its own library and pass the adapter to the proxy:
+
+```go
+r.GET("/ws", func(c *gin.Context) {
+	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		return
+	}
+	adapter := gorilla.NewAdapter(conn, c.Request)
+	defer adapter.Close()
+	proxy.ServeWSAdapter(adapter)
+})
 ```

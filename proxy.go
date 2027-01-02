@@ -1,6 +1,7 @@
 package vncproxy
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"sync"
@@ -17,6 +18,10 @@ type Config struct {
 	Logger      Logger
 	DialTimeout time.Duration
 	TokenHandler
+
+	// Upgrader optionally upgrades HTTP connections for HTTPHandler.
+	// When nil, HTTPHandler uses golang.org/x/net/websocket.
+	Upgrader WebSocketUpgrader
 }
 
 // Proxy represents vnc proxy
@@ -27,11 +32,15 @@ type Proxy struct {
 	peers        map[*peer]struct{}
 	l            sync.RWMutex
 	tokenHandler TokenHandler
+	upgrader     WebSocketUpgrader
 }
 
 // New returns a vnc proxy
 // If token handler is nil, vnc backend address will always be :5901
 func New(conf *Config) *Proxy {
+	if conf == nil {
+		conf = &Config{}
+	}
 	if conf.TokenHandler == nil {
 		conf.TokenHandler = func(r *http.Request) (addr string, err error) {
 			return ":5901", nil
@@ -45,25 +54,40 @@ func New(conf *Config) *Proxy {
 		peers:        make(map[*peer]struct{}),
 		l:            sync.RWMutex{},
 		tokenHandler: conf.TokenHandler,
+		upgrader:     conf.Upgrader,
 	}
 }
 
 // ServeWS provides websocket handler
 func (p *Proxy) ServeWS(ws *websocket.Conn) {
+	p.ServeWSAdapter(NewNetWebSocketAdapter(ws))
+}
+
+// ServeWSAdapter proxies an upgraded WebSocket connection.
+// The caller should close ws after ServeWSAdapter returns if needed.
+func (p *Proxy) ServeWSAdapter(ws WebSocketAdapter) {
 	p.logger.Debugf("ServeWS")
-	ws.PayloadType = websocket.BinaryFrame
+	if ws == nil {
+		p.logger.Infof("websocket connection is nil")
+		return
+	}
 
 	r := ws.Request()
+	if r == nil {
+		r = new(http.Request)
+	}
 	p.logger.Debugf("request url: %v", r.URL)
 
-	// get vnc backend server addr
+	stop := context.AfterFunc(r.Context(), func() { _ = ws.Close() })
+	defer stop()
+
 	addr, err := p.tokenHandler(r)
 	if err != nil {
 		p.logger.Infof("get vnc backend failed: %v", err)
 		return
 	}
 
-	peer, err := NewPeer(ws, addr, p.dialTimeout)
+	peer, err := newPeer(ws, addr, p.dialTimeout)
 	if err != nil {
 		p.logger.Infof("new vnc peer failed: %v", err)
 		return
@@ -75,23 +99,34 @@ func (p *Proxy) ServeWS(ws *websocket.Conn) {
 		p.deletePeer(peer)
 	}()
 
-	go func() {
-		if err := peer.ReadTarget(); err != nil {
-			if strings.Contains(err.Error(), "use of closed network connection") {
-				return
-			}
-			p.logger.Info(err)
-			return
-		}
-	}()
-
-	if err = peer.ReadSource(); err != nil {
-		if strings.Contains(err.Error(), "use of closed network connection") {
-			return
-		}
+	// Tear down when either direction ends, including a VNC backend disconnect.
+	copyErr := make(chan error, 2)
+	go func() { copyErr <- peer.ReadTarget() }()
+	go func() { copyErr <- peer.ReadSource() }()
+	if err = <-copyErr; err != nil && !strings.Contains(err.Error(), "use of closed network connection") {
 		p.logger.Info(err)
-		return
 	}
+}
+
+// HTTPHandler upgrades requests and proxies them.
+// If Config.Upgrader is set it is used; otherwise HTTPHandler uses ServeWS.
+func (p *Proxy) HTTPHandler() http.Handler {
+	if p.upgrader == nil {
+		return websocket.Handler(p.ServeWS)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := p.upgrader.Upgrade(w, r)
+		if err != nil {
+			p.logger.Infof("websocket upgrade failed: %v", err)
+			return
+		}
+		if ws == nil {
+			p.logger.Infof("websocket upgrade returned nil connection")
+			return
+		}
+		defer ws.Close()
+		p.ServeWSAdapter(ws)
+	})
 }
 
 func (p *Proxy) addPeer(peer *peer) {
@@ -110,5 +145,9 @@ func (p *Proxy) deletePeer(peer *peer) {
 func (p *Proxy) Peers() map[*peer]struct{} {
 	p.l.RLock()
 	defer p.l.RUnlock()
-	return p.peers
+	peers := make(map[*peer]struct{}, len(p.peers))
+	for peer := range p.peers {
+		peers[peer] = struct{}{}
+	}
+	return peers
 }
