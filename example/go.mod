@@ -7,7 +7,7 @@ replace github.com/evangwt/go-vncproxy => ../
 require (
 	github.com/evangwt/go-vncproxy v0.0.0
 	github.com/gin-gonic/gin v1.9.1
-	github.com/go-chi/chi/v5 v5.2.3
+	github.com/go-chi/chi/v5 v5.4.0
 	github.com/labstack/echo/v4 v4.13.4
 	golang.org/x/net v0.58.0
 )
