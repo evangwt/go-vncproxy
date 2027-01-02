@@ -10,7 +10,7 @@ require (
 require (
 	github.com/evangwt/go-bufcopy v0.1.1 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
-	golang.org/x/net v0.55.0 // indirect
+	golang.org/x/net v0.58.0 // indirect
 )
 
 replace github.com/evangwt/go-vncproxy => ../..
