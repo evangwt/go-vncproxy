@@ -4,6 +4,8 @@
 
 A tiny vnc websocket proxy written by golang supports [noVNC](https://github.com/novnc/noVNC) client.
 
+For a full standalone web VNC console powered by `go-vncproxy` and noVNC, see the companion project [`evangwt/go-vncproxy-web`](https://github.com/evangwt/go-vncproxy-web). It offers multi-target management, one-time token authentication, a built-in RFB 3.8 demo mode, a single-binary build, and Docker Compose support.
+
 # Feature
 
  * Token handler: like [websockify](https://github.com/novnc/websockify), you can customlize the token handler to access multiple vnc backends by a single proxy instance.
