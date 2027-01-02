@@ -4,7 +4,7 @@
 
 A tiny vnc websocket proxy written by golang supports [noVNC](https://github.com/novnc/noVNC) client.
 
-For a full standalone web VNC console powered by `go-vncproxy` and noVNC, see the companion project [`evangwt/go-vncproxy-web`](https://github.com/evangwt/go-vncproxy-web). It offers multi-target management, one-time token authentication, a built-in RFB 3.8 demo mode, a single-binary build, and Docker Compose support.
+For a complete noVNC example, see [`evangwt/go-vncproxy-web`](https://github.com/evangwt/go-vncproxy-web).
 
 # Feature
 
@@ -67,6 +67,10 @@ Runnable HTTP server examples:
 - [`example/chi`](example/chi): Chi
 
 Fiber is omitted because it is built on fasthttp rather than `net/http`, so `HTTPHandler` cannot be mounted directly.
+
+## Companion Web Example (Recommended)
+
+[`evangwt/go-vncproxy-web`](https://github.com/evangwt/go-vncproxy-web) is a lightweight, ready-to-use standalone web VNC console with multi-host management, one-time token authentication, and a built-in RFB 3.8 demo. Run it as a single binary or with Docker Compose.
 
 # Custom WebSocket libraries
 
